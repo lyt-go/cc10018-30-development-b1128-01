@@ -37,6 +37,12 @@
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
 
+    <SeaHandoverPanel
+      v-if="meta.key === 'research_voyage' && handoverVoyageId !== null"
+      :voyage-id="handoverVoyageId"
+      @changed="reload"
+    />
+
     <table class="data-table">
       <thead>
         <tr>
@@ -59,6 +65,15 @@
               @click="runAction(action, row)"
             >
               {{ action }}
+            </button>
+            <button
+              v-if="meta.key === 'research_voyage'"
+              class="link primary-link"
+              type="button"
+              :data-testid="`handover-entry-${row.id}`"
+              @click="openHandover(Number(row.id))"
+            >
+              海况交接
             </button>
           </td>
         </tr>
@@ -100,13 +115,22 @@ import {
   createEntry,
   downloadEntries,
   listEntries,
+  loadHandover,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
+import SeaHandoverPanel from '@/views/SeaHandoverPanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
+// 海况交接面板默认打开开航预约航次（种子数据 VOY-2026006，id=6）；
+// 可由任意航次行的“海况交接”入口切换，交接数据按航次 id 隔离。
+const handoverVoyageId = ref<number | null>(meta.key === 'research_voyage' ? 6 : null)
+
+function openHandover(voyageId: number) {
+  handoverVoyageId.value = voyageId
+}
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
@@ -168,7 +192,20 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const extra: Record<string, string | number[]> = {}
+    // 航次“确认出航”必须随附一份合法海况交接包：自动取最新有效版本，
+    // 取不到或复核不过时由后端返回拦截原因，引导值班员到交接面板重新取包。
+    if (meta.key === 'research_voyage' && action === '确认出航') {
+      const handover = await loadHandover(Number(row.id))
+      const usable = [...handover.packages]
+        .reverse()
+        .find((pkg) => !pkg.stale && pkg.verdict === '可以出航')
+      if (!usable) {
+        throw new Error('当前没有可用于出航确认的海况交接包，请先在“海况交接”面板制作或重新取包')
+      }
+      extra.package_id = usable.package_id
+    }
+    const result = await applyAction(meta.key, Number(row.id), action, extra)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {

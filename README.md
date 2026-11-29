@@ -75,3 +75,32 @@ npm run dev
 - 每个模块仍保留独立`backend/app/services/<模块>.py`，用于承载各模块业务逻辑。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 海况交接包（调查航次随班交接）
+
+值班员为航次档案制作随班交接的海况依据，下一班凭交接包编号确认哪段海况已查、能否出航。
+领域逻辑在 `backend/app/services/sea_handover.py`，HTTP 适配在 `backend/app/routers/handover.py`，
+前端面板为 `frontend/src/views/SeaHandoverPanel.vue`（挂在“调查航次”页）。
+
+业务规则：
+
+- 只接受计划海域**同站**（按站点登记的所属海域校验）且观测时间落在**航次时段**内的海气观测，
+  跨区域、跨时段误选直接拦截并说明原因。
+- 风速与风向必须来自同一次实测；缺项时返回明确的待测时段，不允许进入交接包。
+- 交接包按已核验证据组内容签名，相同版本的重复导出复用同一份结果；新版本递增版本号，旧版本保留可查。
+- 下载文件末行内嵌 `sha256` 校验和，出航确认必须按文件内容复核通过、证据快照未被改写；
+  一次成功出航确认必须随附一份合法交接包，并在航次档案记录证据编号与实际采用来源。
+- 迟到的恶劣海况记录（风速 ≥ 10.8 m/s 或观测被标记“恶劣海况”）会使已下载交接包失效，
+  确认页提示“不能继续、需重新取包”；已确认档案只附原始材料快照，不回写新增读数。
+- 失败的交接请求同样登记，可从下载页按原选择重试。
+
+接口（均以航次 id 隔离）：
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/research_voyage/{id}/handover` | 确认页/下载页汇总：候选观测、结论、交接包、请求与确认记录 |
+| POST | `/api/research_voyage/{id}/handover/export` | 制作交接包（`selected_ids` 为空则自动选取同站同时段实测） |
+| POST | `/api/research_voyage/{id}/handover/requests/{rid}/retry` | 重试失败的交接请求 |
+| GET | `/api/research_voyage/{id}/handover/packages/{pid}` | 按文件内容复核交接包 |
+| GET | `/api/research_voyage/{id}/handover/packages/{pid}/download` | 下载带校验和的交接包文件 |
+| POST | `/api/research_voyage/{id}/actions` | `确认出航` 动作，body 带 `package_id` |
